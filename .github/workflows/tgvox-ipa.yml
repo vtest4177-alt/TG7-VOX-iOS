@@ -34,11 +34,10 @@ jobs:
   build-ipa:
     name: Package TG VOX iOS IPA
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: write
     env:
-      ORG_GRADLE_PROJECT_org.gradle.workers.max: "1"
       SENTRY_IGNORE_ERRORS: "true"
     steps:
       - name: Checkout repository
@@ -101,25 +100,35 @@ jobs:
 
       - name: Tune CI iOS memory & strip heavy debug linker flags
         run: |
+          MEM_BYTES=$(sysctl -n hw.memsize 2>/dev/null || echo 7516192768)
+          MEM_GB=$((MEM_BYTES / 1024 / 1024 / 1024))
+          if [ "$MEM_GB" -ge 12 ]; then
+            JVM_ARGS="-Xmx5120m -XX:MaxMetaspaceSize=768m -XX:+UseParallelGC -Dfile.encoding=UTF-8"
+            WORKERS="2"
+          else
+            JVM_ARGS="-Xmx2816m -XX:MaxMetaspaceSize=512m -XX:+UseParallelGC -Dfile.encoding=UTF-8"
+            WORKERS="1"
+          fi
+          echo "Detected ${MEM_GB} GB RAM -> using $JVM_ARGS (workers=$WORKERS)"
           if [ -f "shared/build.gradle.kts" ]; then
             sed -i.bak '/-Xadd-light-debug=enable/d' shared/build.gradle.kts
             rm -f shared/build.gradle.kts.bak
           fi
           if [ -f "iosApp/iosApp.xcodeproj/project.pbxproj" ]; then
             sed -i.bak 's/DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";/DEBUG_INFORMATION_FORMAT = dwarf;/g' iosApp/iosApp.xcodeproj/project.pbxproj
-            sed -i.bak 's|./gradlew :shared:embedAndSignAppleFrameworkForXcode|./gradlew :shared:embedAndSignAppleFrameworkForXcode --no-daemon --no-configuration-cache --max-workers=1|g' iosApp/iosApp.xcodeproj/project.pbxproj
+            sed -i.bak "s|./gradlew :shared:embedAndSignAppleFrameworkForXcode|./gradlew :shared:embedAndSignAppleFrameworkForXcode --no-daemon --no-configuration-cache --max-workers=$WORKERS|g" iosApp/iosApp.xcodeproj/project.pbxproj
             rm -f iosApp/iosApp.xcodeproj/project.pbxproj.bak
           fi
           sed -i.bak \
-            -e 's/^org\.gradle\.jvmargs=.*/org.gradle.jvmargs=-Xmx3072m -XX:MaxMetaspaceSize=768m -XX:+UseParallelGC -Dfile.encoding=UTF-8/' \
-            -e 's/^org\.gradle\.workers\.max=.*/org.gradle.workers.max=1/' \
+            -e "s/^org\.gradle\.jvmargs=.*/org.gradle.jvmargs=$JVM_ARGS/" \
+            -e "s/^org\.gradle\.workers\.max=.*/org.gradle.workers.max=$WORKERS/" \
             -e 's/^org\.gradle\.parallel=.*/org.gradle.parallel=false/' \
-            -e 's/^org\.gradle\.daemon=.*/org.gradle.daemon=false/' \
+            -e 's/^org\.gradle\.daemon=.*/org.gradle.daemon=true/' \
             -e 's/^org\.gradle\.unsafe\.configuration-cache=.*/org.gradle.unsafe.configuration-cache=false/' \
             gradle.properties
-          grep -q '^org\.gradle\.workers\.max=' gradle.properties || echo 'org.gradle.workers.max=1' >> gradle.properties
+          grep -q '^org\.gradle\.workers\.max=' gradle.properties || echo "org.gradle.workers.max=$WORKERS" >> gradle.properties
           grep -q '^org\.gradle\.parallel=' gradle.properties || echo 'org.gradle.parallel=false' >> gradle.properties
-          grep -q '^org\.gradle\.daemon=' gradle.properties || echo 'org.gradle.daemon=false' >> gradle.properties
+          grep -q '^org\.gradle\.daemon=' gradle.properties || echo 'org.gradle.daemon=true' >> gradle.properties
           grep -q '^org\.gradle\.unsafe\.configuration-cache=' gradle.properties || echo 'org.gradle.unsafe.configuration-cache=false' >> gradle.properties
           rm -f gradle.properties.bak
           grep -E 'org\.gradle\.(jvmargs|workers\.max|parallel|daemon|unsafe\.configuration-cache)' gradle.properties
@@ -141,27 +150,15 @@ jobs:
         with:
           path: ~/.konan
           key: konan-tgvox-${{ runner.os }}-${{ runner.arch }}-${{ steps.native-toolchain.outputs.kotlin }}-${{ steps.native-toolchain.outputs.xcode }}
+          restore-keys: |
+            konan-tgvox-${{ runner.os }}-${{ runner.arch }}-${{ steps.native-toolchain.outputs.kotlin }}-
+            konan-tgvox-${{ runner.os }}-${{ runner.arch }}-
 
-      - name: Compile iOS Kotlin klibs
-        run: |
-          ./gradlew :shared:compileKotlinIosArm64 --no-daemon --no-configuration-cache --max-workers=1 --stacktrace
-          pkill -f GradleDaemon || true
-          sudo purge || true
-
-      - name: Tune ultra-lean JVM for LLVM release link
-        run: |
-          sed -i.bak \
-            -e 's/^org\.gradle\.jvmargs=.*/org.gradle.jvmargs=-Xmx1280m -XX:MaxMetaspaceSize=384m -XX:+UseSerialGC -Dfile.encoding=UTF-8/' \
-            -e 's/^org\.gradle\.daemon=.*/org.gradle.daemon=false/' \
-            gradle.properties
-          rm -f gradle.properties.bak
-          grep -E 'org\.gradle\.(jvmargs|workers\.max|parallel|daemon)' gradle.properties
-
-      - name: Link iOS release framework
+      - name: Compile & link iOS release framework
         env:
           CONFIGURATION: Release
         run: |
-          ./gradlew :shared:linkReleaseFrameworkIosArm64 --no-daemon --no-configuration-cache --max-workers=1 --stacktrace
+          ./gradlew :shared:linkReleaseFrameworkIosArm64 --no-configuration-cache --stacktrace
           pkill -f GradleDaemon || true
           sudo purge || true
 
