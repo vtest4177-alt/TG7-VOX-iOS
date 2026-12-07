@@ -129,7 +129,7 @@ data class AboutContributor(
 ) {
     val avatarUrl: String =
         customAvatarUrl
-            ?: githubHandle?.let { "https://github.com/$it.png?v=1796645230" }
+            ?: githubHandle?.let { "https://github.com/$it.png?v=1796646994" }
             ?: error("Contributor $name needs a GitHub handle or customAvatarUrl")
     val githubUrl: String? = githubHandle?.let { "https://github.com/$it" }
 }
