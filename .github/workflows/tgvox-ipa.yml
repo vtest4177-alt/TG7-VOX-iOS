@@ -70,7 +70,9 @@ jobs:
           fi
           if [ -f "iosApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png" ]; then
             for iconset in iosApp/Assets.xcassets/*.appiconset; do
-              [ -d "$iconset" ] && cp "iosApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png" "$iconset/AppIcon.png"
+              [ -d "$iconset" ] || continue
+              [ "$iconset" = "iosApp/Assets.xcassets/AppIcon.appiconset" ] && continue
+              cp "iosApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png" "$iconset/AppIcon.png"
             done
           fi
 
